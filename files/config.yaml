@@ -54,6 +54,42 @@ providers:
 #   embedding_provider: "openai"
 #   embedding_model: "text-embedding-3-small"
 
+# ─── Local LLM with Ollama ────────────────────────────────────────────────────
+# Run local models for free using Ollama (https://ollama.com)
+# Install: curl -fsSL https://ollama.com/install.sh | sh
+# Pull models: ollama pull llama3.2, ollama pull mistral, etc.
+#
+# Ollama-only example (fully local, no API keys needed):
+# providers:
+#   router_provider: "ollama"
+#   router_model: "llama3.2"              # Fast, good for routing
+#   cheap_provider: "ollama"
+#   cheap_model: "llama3.2"               # 3B params, very fast
+#   medium_provider: "ollama"
+#   medium_model: "llama3.1"              # 8B params, good quality
+#   premium_provider: "ollama"
+#   premium_model: "mixtral"              # 8x7B MoE, excellent quality
+#   embedding_provider: "ollama"
+#   embedding_model: "nomic-embed-text"   # Good local embeddings
+#
+# Hybrid example (local cheap, cloud premium):
+# providers:
+#   router_provider: "ollama"
+#   router_model: "llama3.2"
+#   cheap_provider: "ollama"
+#   cheap_model: "llama3.2"
+#   medium_provider: "ollama"
+#   medium_model: "mistral"
+#   premium_provider: "openrouter"
+#   premium_model: "anthropic/claude-sonnet-4-20250514"
+#   embedding_provider: "ollama"
+#   embedding_model: "nomic-embed-text"
+
+# Ollama configuration (only needed if Ollama runs on non-default host)
+ollama:
+  base_url: "http://localhost:11434"  # Default Ollama address
+  # base_url: "http://192.168.1.100:11434"  # Remote Ollama server
+
 cache:
   exact_cache_enabled: true
   semantic_cache_enabled: false  # Enable after adding embedding provider

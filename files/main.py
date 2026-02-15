@@ -34,7 +34,7 @@ from models import (
     ChatRequest, ChatResponse, ChatChoice, ChatMessage, UsageInfo,
     RouterAction, CacheInvalidationEvent, GatewayStats
 )
-from config import load_config, get_api_key, get_gateway_secret, GatewayConfig
+from config import load_config, get_api_key, get_gateway_secret, get_ollama_base_url, GatewayConfig
 from security import (
     check_hard_policy, validate_api_key, generate_request_id,
     ip_limiter, SECURITY_HEADERS, get_cors_origins,
@@ -195,6 +195,11 @@ def _init_providers():
             if config.mock_mode:
                 providers[role] = create_provider(provider_name, mock=True)
                 log.info(f"  [{role}] Mock provider (no real API calls)")
+            elif provider_name == "ollama":
+                # Ollama doesn't need an API key, but needs base_url
+                base_url = get_ollama_base_url()
+                providers[role] = create_provider(provider_name, base_url=base_url)
+                log.info(f"  [{role}] {provider_name} @ {base_url} ✓")
             else:
                 api_key = get_api_key(provider_name)
                 providers[role] = create_provider(provider_name, api_key)

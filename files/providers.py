@@ -688,6 +688,174 @@ class OpenRouterProvider(LLMProvider):
             return None
 
 
+# ─── Ollama Provider (Local LLMs) ────────────────────────────────────────────
+
+class OllamaProvider(LLMProvider):
+    """
+    Ollama provider for local LLM inference.
+    Ollama uses an OpenAI-compatible API at http://localhost:11434/v1.
+    No API key required, models run locally.
+    
+    Supported models (examples):
+    - llama3.2, llama3.1, llama3
+    - mistral, mixtral
+    - codellama, deepseek-coder
+    - phi3, qwen2.5
+    - nomic-embed-text (embeddings)
+    
+    Pull models with: ollama pull <model>
+    """
+
+    def __init__(self, base_url: str = "http://localhost:11434"):
+        self.base_url = base_url.rstrip("/")
+
+    async def chat(self, messages: list[ChatMessage], model: str,
+                   max_tokens: int = 4096, temperature: float = 0.7,
+                   system_prompt: str = "", use_cache: bool = False,
+                   tools: list[dict] = None,
+                   tool_choice=None,
+                   **kwargs) -> dict:
+        """Chat with a local Ollama model using OpenAI-compatible API."""
+        start = time.time()
+
+        openai_messages = []
+        if system_prompt:
+            openai_messages.append({"role": "system", "content": system_prompt})
+        for msg in messages:
+            content = _normalize_content(msg.content)
+            if content is None:
+                content = ""
+            oai_msg = {"role": msg.role, "content": content}
+            # Preserve tool-calling fields
+            if msg.tool_calls:
+                oai_msg["tool_calls"] = msg.tool_calls
+            if msg.tool_call_id:
+                oai_msg["tool_call_id"] = msg.tool_call_id
+            if msg.name:
+                oai_msg["name"] = msg.name
+            openai_messages.append(oai_msg)
+
+        request_body = {
+            "model": model,
+            "messages": openai_messages,
+            "stream": False,
+            "options": {
+                "temperature": temperature,
+                "num_predict": max_tokens,
+            },
+        }
+
+        # Ollama supports tool calling for some models
+        if tools:
+            request_body["tools"] = tools
+            if tool_choice:
+                request_body["tool_choice"] = tool_choice
+
+        try:
+            async with httpx.AsyncClient() as client:
+                # Try OpenAI-compatible endpoint first
+                response = await client.post(
+                    f"{self.base_url}/v1/chat/completions",
+                    json=request_body,
+                    timeout=120.0,
+                )
+                
+                if response.status_code == 404:
+                    # Fall back to native Ollama API
+                    response = await client.post(
+                        f"{self.base_url}/api/chat",
+                        json=request_body,
+                        timeout=120.0,
+                    )
+                
+                response.raise_for_status()
+                data = response.json()
+        except httpx.ConnectError as e:
+            raise ConnectionError(
+                f"Cannot connect to Ollama at {self.base_url}. "
+                f"Make sure Ollama is running: ollama serve"
+            ) from e
+
+        latency = (time.time() - start) * 1000
+
+        # Handle both OpenAI-compatible and native Ollama response formats
+        if "choices" in data:
+            # OpenAI-compatible format
+            usage = data.get("usage", {})
+            content = data["choices"][0]["message"].get("content", "") or ""
+            tool_calls = data["choices"][0]["message"].get("tool_calls")
+            finish_reason = data["choices"][0].get("finish_reason", "stop")
+            input_tokens = usage.get("prompt_tokens", 0)
+            output_tokens = usage.get("completion_tokens", 0)
+        else:
+            # Native Ollama format
+            content = data.get("message", {}).get("content", "") or ""
+            tool_calls = data.get("message", {}).get("tool_calls")
+            finish_reason = "stop" if data.get("done") else "length"
+            input_tokens = data.get("prompt_eval_count", 0)
+            output_tokens = data.get("eval_count", 0)
+
+        metrics.histogram("provider_latency_ms", latency, 
+                         tags={"provider": "ollama", "model": model})
+
+        result = {
+            "content": content,
+            "model": model,
+            "usage": {
+                "prompt_tokens": input_tokens,
+                "completion_tokens": output_tokens,
+                "total_tokens": input_tokens + output_tokens,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
+            },
+            "cost_usd": 0.0,  # Local inference is free!
+            "latency_ms": latency,
+            "finish_reason": finish_reason,
+        }
+
+        if tool_calls:
+            result["tool_calls"] = tool_calls
+
+        return result
+
+    async def get_embedding(self, text: str) -> Optional[list[float]]:
+        """Get embedding using Ollama's embedding models (e.g., nomic-embed-text)."""
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.base_url}/api/embeddings",
+                    json={
+                        "model": "nomic-embed-text",
+                        "prompt": text,
+                    },
+                    timeout=30.0,
+                )
+                response.raise_for_status()
+                data = response.json()
+                return data.get("embedding")
+        except httpx.ConnectError:
+            log.warning(f"Ollama not available at {self.base_url}")
+            return None
+        except Exception as e:
+            log.warning(f"Ollama embedding failed: {e}")
+            return None
+
+    async def list_models(self) -> list[str]:
+        """List available models in Ollama."""
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.get(
+                    f"{self.base_url}/api/tags",
+                    timeout=10.0,
+                )
+                response.raise_for_status()
+                data = response.json()
+                return [m["name"] for m in data.get("models", [])]
+        except Exception as e:
+            log.warning(f"Failed to list Ollama models: {e}")
+            return []
+
+
 # ─── Mock Provider (for testing) ─────────────────────────────────────────────
 
 class MockProvider(LLMProvider):
@@ -729,8 +897,17 @@ class MockProvider(LLMProvider):
 
 # ─── Provider Factory ─────────────────────────────────────────────────────────
 
-def create_provider(provider_name: str, api_key: str = "", mock: bool = False) -> LLMProvider:
-    """Create an LLM provider instance."""
+def create_provider(provider_name: str, api_key: str = "", 
+                    base_url: str = "", mock: bool = False) -> LLMProvider:
+    """
+    Create an LLM provider instance.
+    
+    Args:
+        provider_name: Provider identifier (anthropic, groq, openai, openrouter, ollama)
+        api_key: API key for cloud providers (not needed for ollama)
+        base_url: Base URL override (useful for ollama on non-default host)
+        mock: If True, return MockProvider for testing
+    """
     if mock:
         return MockProvider()
 
@@ -739,6 +916,7 @@ def create_provider(provider_name: str, api_key: str = "", mock: bool = False) -
         "groq": lambda: GroqProvider(api_key),
         "openai": lambda: OpenAIProvider(api_key),
         "openrouter": lambda: OpenRouterProvider(api_key),
+        "ollama": lambda: OllamaProvider(base_url or "http://localhost:11434"),
     }
 
     factory = providers.get(provider_name)

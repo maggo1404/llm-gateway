@@ -87,6 +87,10 @@ def load_config() -> GatewayConfig:
 
 def get_api_key(provider: str) -> str:
     """Get API key for a provider from environment."""
+    # Ollama doesn't need an API key (local inference)
+    if provider == "ollama":
+        return ""
+    
     key_map = {
         "groq": "GROQ_API_KEY",
         "anthropic": "ANTHROPIC_API_KEY",
@@ -102,6 +106,26 @@ def get_api_key(provider: str) -> str:
         raise ValueError(f"Missing API key: {env_var}")
 
     return key
+
+
+def get_ollama_base_url() -> str:
+    """Get Ollama base URL from config or environment."""
+    # Try environment variable first
+    url = os.environ.get("OLLAMA_BASE_URL", "")
+    if url:
+        return url
+    
+    # Try loading from config.yaml
+    if CONFIG_FILE.exists():
+        with open(CONFIG_FILE) as f:
+            yaml_config = yaml.safe_load(f) or {}
+        ollama_config = yaml_config.get("ollama", {})
+        url = ollama_config.get("base_url", "")
+        if url:
+            return url
+    
+    # Default Ollama address
+    return "http://localhost:11434"
 
 
 def get_gateway_secret() -> str:
