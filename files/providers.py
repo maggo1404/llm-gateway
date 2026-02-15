@@ -856,6 +856,183 @@ class OllamaProvider(LLMProvider):
             return []
 
 
+# ─── llama.cpp Provider (Local LLMs) ─────────────────────────────────────────
+
+class LlamaCppProvider(LLMProvider):
+    """
+    llama.cpp server provider for local LLM inference.
+    Uses the OpenAI-compatible API at http://localhost:8080/v1.
+    No API key required, models run locally.
+    
+    Start llama.cpp server with:
+      ./llama-server -m model.gguf --host 0.0.0.0 --port 8080
+    
+    Features:
+    - OpenAI-compatible chat completions (/v1/chat/completions)
+    - Embeddings (/v1/embeddings) - requires embedding model
+    - Health check (/health)
+    - Model info (/v1/models, /props)
+    """
+
+    def __init__(self, base_url: str = "http://localhost:8080"):
+        self.base_url = base_url.rstrip("/")
+
+    async def chat(self, messages: list[ChatMessage], model: str,
+                   max_tokens: int = 4096, temperature: float = 0.7,
+                   system_prompt: str = "", use_cache: bool = False,
+                   tools: list[dict] = None,
+                   tool_choice=None,
+                   **kwargs) -> dict:
+        """Chat with llama.cpp server using OpenAI-compatible API."""
+        start = time.time()
+
+        openai_messages = []
+        if system_prompt:
+            openai_messages.append({"role": "system", "content": system_prompt})
+        for msg in messages:
+            content = _normalize_content(msg.content)
+            if content is None:
+                content = ""
+            oai_msg = {"role": msg.role, "content": content}
+            # Preserve tool-calling fields if supported
+            if msg.tool_calls:
+                oai_msg["tool_calls"] = msg.tool_calls
+            if msg.tool_call_id:
+                oai_msg["tool_call_id"] = msg.tool_call_id
+            if msg.name:
+                oai_msg["name"] = msg.name
+            openai_messages.append(oai_msg)
+
+        request_body = {
+            "model": model,  # llama.cpp ignores this, uses loaded model
+            "messages": openai_messages,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": False,
+        }
+
+        # llama.cpp supports function calling with some models
+        if tools:
+            request_body["tools"] = tools
+            if tool_choice:
+                request_body["tool_choice"] = tool_choice
+
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.base_url}/v1/chat/completions",
+                    json=request_body,
+                    timeout=180.0,  # Local inference can be slow
+                )
+                response.raise_for_status()
+                data = response.json()
+        except httpx.ConnectError as e:
+            raise ConnectionError(
+                f"Cannot connect to llama.cpp server at {self.base_url}. "
+                f"Make sure llama-server is running."
+            ) from e
+        except httpx.TimeoutException as e:
+            raise TimeoutError(
+                f"llama.cpp server at {self.base_url} timed out. "
+                f"Model may be too large or context too long."
+            ) from e
+
+        latency = (time.time() - start) * 1000
+
+        # Parse OpenAI-compatible response
+        usage = data.get("usage", {})
+        choice = data.get("choices", [{}])[0]
+        message = choice.get("message", {})
+        content = message.get("content", "") or ""
+        tool_calls = message.get("tool_calls")
+        finish_reason = choice.get("finish_reason", "stop")
+        
+        input_tokens = usage.get("prompt_tokens", 0)
+        output_tokens = usage.get("completion_tokens", 0)
+
+        metrics.histogram("provider_latency_ms", latency, 
+                         tags={"provider": "llamacpp", "model": model})
+
+        result = {
+            "content": content,
+            "model": data.get("model", model),
+            "usage": {
+                "prompt_tokens": input_tokens,
+                "completion_tokens": output_tokens,
+                "total_tokens": input_tokens + output_tokens,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
+            },
+            "cost_usd": 0.0,  # Local inference is free!
+            "latency_ms": latency,
+            "finish_reason": finish_reason,
+        }
+
+        if tool_calls:
+            result["tool_calls"] = tool_calls
+
+        return result
+
+    async def get_embedding(self, text: str) -> Optional[list[float]]:
+        """Get embedding from llama.cpp server (requires embedding model loaded)."""
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.base_url}/v1/embeddings",
+                    json={
+                        "model": "embedding",  # llama.cpp ignores this
+                        "input": text,
+                    },
+                    timeout=30.0,
+                )
+                response.raise_for_status()
+                data = response.json()
+                # Response format: {"data": [{"embedding": [...]}]}
+                return data.get("data", [{}])[0].get("embedding")
+        except httpx.ConnectError:
+            log.warning(f"llama.cpp server not available at {self.base_url}")
+            return None
+        except Exception as e:
+            log.warning(f"llama.cpp embedding failed: {e}")
+            return None
+
+    async def health_check(self) -> dict:
+        """Check llama.cpp server health and get status."""
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.get(
+                    f"{self.base_url}/health",
+                    timeout=5.0,
+                )
+                response.raise_for_status()
+                return response.json()
+        except Exception as e:
+            return {"status": "error", "error": str(e)}
+
+    async def get_model_info(self) -> dict:
+        """Get info about the loaded model."""
+        try:
+            async with httpx.AsyncClient() as client:
+                # Try /v1/models first (OpenAI-compatible)
+                response = await client.get(
+                    f"{self.base_url}/v1/models",
+                    timeout=5.0,
+                )
+                if response.status_code == 200:
+                    return response.json()
+                
+                # Fall back to /props (llama.cpp native)
+                response = await client.get(
+                    f"{self.base_url}/props",
+                    timeout=5.0,
+                )
+                response.raise_for_status()
+                return response.json()
+        except Exception as e:
+            log.warning(f"Failed to get llama.cpp model info: {e}")
+            return {}
+
+
 # ─── Mock Provider (for testing) ─────────────────────────────────────────────
 
 class MockProvider(LLMProvider):
@@ -903,9 +1080,9 @@ def create_provider(provider_name: str, api_key: str = "",
     Create an LLM provider instance.
     
     Args:
-        provider_name: Provider identifier (anthropic, groq, openai, openrouter, ollama)
-        api_key: API key for cloud providers (not needed for ollama)
-        base_url: Base URL override (useful for ollama on non-default host)
+        provider_name: Provider identifier (anthropic, groq, openai, openrouter, ollama, llamacpp)
+        api_key: API key for cloud providers (not needed for ollama/llamacpp)
+        base_url: Base URL override (useful for local providers on non-default host)
         mock: If True, return MockProvider for testing
     """
     if mock:
@@ -917,6 +1094,7 @@ def create_provider(provider_name: str, api_key: str = "",
         "openai": lambda: OpenAIProvider(api_key),
         "openrouter": lambda: OpenRouterProvider(api_key),
         "ollama": lambda: OllamaProvider(base_url or "http://localhost:11434"),
+        "llamacpp": lambda: LlamaCppProvider(base_url or "http://localhost:8080"),
     }
 
     factory = providers.get(provider_name)

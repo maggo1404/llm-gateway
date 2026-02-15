@@ -87,8 +87,8 @@ def load_config() -> GatewayConfig:
 
 def get_api_key(provider: str) -> str:
     """Get API key for a provider from environment."""
-    # Ollama doesn't need an API key (local inference)
-    if provider == "ollama":
+    # Local providers don't need an API key
+    if provider in ("ollama", "llamacpp"):
         return ""
     
     key_map = {
@@ -126,6 +126,26 @@ def get_ollama_base_url() -> str:
     
     # Default Ollama address
     return "http://localhost:11434"
+
+
+def get_llamacpp_base_url() -> str:
+    """Get llama.cpp server base URL from config or environment."""
+    # Try environment variable first
+    url = os.environ.get("LLAMACPP_BASE_URL", "")
+    if url:
+        return url
+    
+    # Try loading from config.yaml
+    if CONFIG_FILE.exists():
+        with open(CONFIG_FILE) as f:
+            yaml_config = yaml.safe_load(f) or {}
+        llamacpp_config = yaml_config.get("llamacpp", {})
+        url = llamacpp_config.get("base_url", "")
+        if url:
+            return url
+    
+    # Default llama.cpp address
+    return "http://localhost:8080"
 
 
 def get_gateway_secret() -> str:

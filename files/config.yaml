@@ -90,6 +90,39 @@ ollama:
   base_url: "http://localhost:11434"  # Default Ollama address
   # base_url: "http://192.168.1.100:11434"  # Remote Ollama server
 
+# ─── Local LLM with llama.cpp ─────────────────────────────────────────────────
+# Run local models using llama.cpp server (https://github.com/ggerganov/llama.cpp)
+# Start server: ./llama-server -m model.gguf --host 0.0.0.0 --port 8080
+#
+# llama.cpp-only example (fully local, no API keys needed):
+# providers:
+#   router_provider: "llamacpp"
+#   router_model: "local"                 # Model name ignored, uses loaded model
+#   cheap_provider: "llamacpp"
+#   cheap_model: "local"
+#   medium_provider: "llamacpp"
+#   medium_model: "local"
+#   premium_provider: "openrouter"        # Fall back to cloud for complex tasks
+#   premium_model: "anthropic/claude-sonnet-4-20250514"
+#   embedding_provider: "llamacpp"        # Requires embedding model loaded
+#   embedding_model: "local"
+#
+# Hybrid example (local cheap/router, cloud medium/premium):
+# providers:
+#   router_provider: "llamacpp"
+#   router_model: "local"
+#   cheap_provider: "llamacpp"
+#   cheap_model: "local"
+#   medium_provider: "openrouter"
+#   medium_model: "google/gemini-3-flash-preview"
+#   premium_provider: "openrouter"
+#   premium_model: "anthropic/claude-sonnet-4-20250514"
+
+# llama.cpp server configuration
+llamacpp:
+  base_url: "http://localhost:8080"       # Default llama.cpp address
+  # base_url: "http://192.168.11.89:8080"  # Remote llama.cpp server
+
 cache:
   exact_cache_enabled: true
   semantic_cache_enabled: false  # Enable after adding embedding provider
