@@ -1,0 +1,233 @@
+# LLM Gateway Configuration v1.5
+# Cost-Optimized AI Routing with Tool Calling, News, i18n
+# Edit this file or run: bash setup.sh
+#
+# NEW in v1.5: Tool Calling, Parallel News, 9-Language i18n
+# Real-time queries (weather/stocks/news) first try FREE Python APIs:
+#   - Open-Meteo (weather, no key needed)
+#   - yfinance (stocks, no key needed)
+#   - NewsAPI.org (news, free tier: 100 req/day, set NEWSAPI_KEY in .env)
+# Only escalates to Gemini 3 Flash (web search) when free APIs fail.
+
+host: "0.0.0.0"
+port: 8000
+debug: false
+mock_mode: false  # Set to false after adding real API keys
+
+# ─── Routing Strategy ────────────────────────────────────────────────────────
+# "cascade"        — Cheap model answers simple stuff directly, escalates
+#                    to medium or premium as needed. (recommended)
+# "cost_optimized" — Separate router classifies first, then dispatches.
+# "quality_first"  — Always use premium model.
+routing_strategy: "cascade"
+
+# ─── Providers ───────────────────────────────────────────────────────────────
+# OpenRouter-only example (single API key):
+providers:
+  router_provider: "openrouter"
+  router_model: "google/gemini-2.0-flash-001"
+  cheap_provider: "openrouter"
+  cheap_model: "google/gemini-2.0-flash-001"               # ~$0.10/M — fast, real-time data, greetings/lookups
+  cheap_plus_provider: "openrouter"
+  cheap_plus_model: "google/gemini-2.0-flash-001"          # ~$0.10/$0.40/M + web search — real-time data (weather, stocks, news)
+  medium_provider: "openrouter"
+  medium_model: "google/gemini-3-flash-preview"             # ~$0.50/$3.00/M — explanations, moderate code, reasoning
+  premium_provider: "openrouter"
+  premium_model: "google/gemini-2.5-pro"                    # ~$1.25/$10/M — complex reasoning, architecture, translation
+  embedding_provider: "openrouter"
+  embedding_model: "openai/text-embedding-3-small"
+
+# Alternative cheap models with real-time data (via OpenRouter):
+# cheap_model: "x-ai/grok-2-1212"                          # ~$2/$10/M — real-time via X/Twitter
+# cheap_model: "google/gemini-2.0-flash-001"               # ~$0.10/$0.40/M — fast, grounded/real-time
+
+# Multi-provider example (separate API keys):
+# providers:
+#   router_provider: "groq"
+#   router_model: "llama-3.1-8b-instant"
+#   cheap_provider: "groq"
+#   cheap_model: "llama-3.1-8b-instant"
+#   medium_provider: "anthropic"
+#   medium_model: "claude-3-5-haiku-20241022"
+#   premium_provider: "anthropic"
+#   premium_model: "claude-sonnet-4-20250514"
+#   embedding_provider: "openai"
+#   embedding_model: "text-embedding-3-small"
+
+# ─── Local LLM with Ollama ────────────────────────────────────────────────────
+# Run local models for free using Ollama (https://ollama.com)
+# Install: curl -fsSL https://ollama.com/install.sh | sh
+# Pull models: ollama pull llama3.2, ollama pull mistral, etc.
+#
+# Ollama-only example (fully local, no API keys needed):
+# providers:
+#   router_provider: "ollama"
+#   router_model: "llama3.2"              # Fast, good for routing
+#   cheap_provider: "ollama"
+#   cheap_model: "llama3.2"               # 3B params, very fast
+#   medium_provider: "ollama"
+#   medium_model: "llama3.1"              # 8B params, good quality
+#   premium_provider: "ollama"
+#   premium_model: "mixtral"              # 8x7B MoE, excellent quality
+#   embedding_provider: "ollama"
+#   embedding_model: "nomic-embed-text"   # Good local embeddings
+#
+# Hybrid example (local cheap, cloud premium):
+# providers:
+#   router_provider: "ollama"
+#   router_model: "llama3.2"
+#   cheap_provider: "ollama"
+#   cheap_model: "llama3.2"
+#   medium_provider: "ollama"
+#   medium_model: "mistral"
+#   premium_provider: "openrouter"
+#   premium_model: "anthropic/claude-sonnet-4-20250514"
+#   embedding_provider: "ollama"
+#   embedding_model: "nomic-embed-text"
+
+# Ollama configuration (only needed if Ollama runs on non-default host)
+ollama:
+  base_url: "http://localhost:11434"  # Default Ollama address
+  # base_url: "http://192.168.1.100:11434"  # Remote Ollama server
+
+# ─── Local LLM with llama.cpp ─────────────────────────────────────────────────
+# Run local models using llama.cpp server (https://github.com/ggerganov/llama.cpp)
+# Start server: ./llama-server -m model.gguf --host 0.0.0.0 --port 8080
+#
+# llama.cpp-only example (fully local, no API keys needed):
+# providers:
+#   router_provider: "llamacpp"
+#   router_model: "local"                 # Model name ignored, uses loaded model
+#   cheap_provider: "llamacpp"
+#   cheap_model: "local"
+#   medium_provider: "llamacpp"
+#   medium_model: "local"
+#   premium_provider: "openrouter"        # Fall back to cloud for complex tasks
+#   premium_model: "anthropic/claude-sonnet-4-20250514"
+#   embedding_provider: "llamacpp"        # Requires embedding model loaded
+#   embedding_model: "local"
+#
+# Hybrid example (local cheap/router, cloud medium/premium):
+# providers:
+#   router_provider: "llamacpp"
+#   router_model: "local"
+#   cheap_provider: "llamacpp"
+#   cheap_model: "local"
+#   medium_provider: "openrouter"
+#   medium_model: "google/gemini-3-flash-preview"
+#   premium_provider: "openrouter"
+#   premium_model: "anthropic/claude-sonnet-4-20250514"
+
+# llama.cpp server configuration
+llamacpp:
+  base_url: "http://localhost:8080"       # Default llama.cpp address
+  # base_url: "http://192.168.11.89:8080"  # Remote llama.cpp server
+
+# ─── Anthropic OAuth (Claude Code Token) ─────────────────────────────────────
+# Use your Claude Pro/Max subscription via Claude Code OAuth tokens.
+# No per-token billing - included in your subscription!
+#
+# To get your OAuth token:
+#   1. Install Claude Code: npm install -g @anthropic-ai/claude-code
+#   2. Authenticate: claude auth login
+#   3. Find token in: ~/.claude/credentials.json (look for 'accessToken')
+#   4. Set ANTHROPIC_OAUTH_TOKEN in .env
+#
+# OAuth token example (use "anthropic-oauth" as provider):
+# providers:
+#   router_provider: "llamacpp"           # Local router for cost savings
+#   router_model: "local"
+#   cheap_provider: "llamacpp"            # Local for simple queries
+#   cheap_model: "local"
+#   medium_provider: "anthropic-oauth"    # Claude via subscription
+#   medium_model: "claude-3-5-haiku-20241022"
+#   premium_provider: "anthropic-oauth"   # Claude Opus/Sonnet via subscription
+#   premium_model: "claude-sonnet-4-20250514"
+#   embedding_provider: "ollama"          # Local embeddings
+#   embedding_model: "nomic-embed-text"
+#
+# Full OAuth example (all Claude, no API billing):
+# providers:
+#   router_provider: "anthropic-oauth"
+#   router_model: "claude-3-5-haiku-20241022"
+#   cheap_provider: "anthropic-oauth"
+#   cheap_model: "claude-3-5-haiku-20241022"
+#   medium_provider: "anthropic-oauth"
+#   medium_model: "claude-sonnet-4-20250514"
+#   premium_provider: "anthropic-oauth"
+#   premium_model: "claude-opus-4-20250514"  # Opus for complex tasks
+#   embedding_provider: "ollama"
+#   embedding_model: "nomic-embed-text"
+
+cache:
+  exact_cache_enabled: true
+  semantic_cache_enabled: false  # Enable after adding embedding provider
+  semantic_similarity_threshold: 0.92
+  embedding_cache_ttl_days: 30
+  max_cache_size_mb: 500
+
+budget:
+  daily_soft_limit: 5.0
+  daily_medium_limit: 15.0
+  daily_hard_limit: 50.0
+
+rate_limits:
+  local_rpm: 100
+  local_tpm: 500000
+  cheap_rpm: 60
+  cheap_tpm: 1000000
+  medium_rpm: 40
+  medium_tpm: 800000
+  premium_rpm: 20
+  premium_tpm: 50000
+
+security:
+  require_api_key: true    # REQUIRED for public VPS!
+  enable_policy_gate: true
+  block_sensitive_data: true
+
+# ─── Web Search Pipeline ─────────────────────────────────────────────────────
+# Controls how web_search tool works (DDG/Google/Bing scraping, result counts, sources)
+web_search:
+  max_snippets: 8            # Max DDG snippet results per query (1-10)
+  min_pages: 4               # MINIMUM pages to always download (even for simple queries)
+  max_pages_deep: 6          # Full-text pages to download in 'deep' mode (1-8)
+  max_pages_thorough: 8      # Full-text pages to download in 'thorough' mode (1-10)
+  max_page_chars: 12000      # Max chars extracted per page (~3000 tokens). Higher = more content but more cost
+  page_fetch_timeout: 8.0    # Timeout per page fetch in seconds
+  show_sources: true         # Append source URLs as footnotes to LLM response
+  source_format: "footer"    # "footer" = [1] URL at end, "none" = disabled
+  engines: ["ddg", "bing"]    # Search engines (order = priority): "ddg", "google", "bing"
+  multi_query: true          # Allow model to issue multiple parallel search queries
+  max_queries: 3             # Max parallel queries per search call (1-5)
+
+# ─── Tool Skills ─────────────────────────────────────────────────────────────
+# Enable/disable individual tool capabilities.
+# Disabled tools are hidden from the model and will not be called.
+tools:
+  web_search: true        # Web search (DDG/Bing scraping, fact-checking, research)
+  weather: true           # Weather forecasts via Open-Meteo (free, no key)
+  stocks: true            # Stock/crypto prices via yfinance (free, no key)
+  news: true              # News headlines via NewsAPI (free tier: 100 req/day)
+  vision: true            # Image analysis / OCR (uses vision-capable model)
+  transcription: true     # Audio transcription via Whisper API
+  pdf: true               # PDF text extraction (/v1/files/extract)
+  docx: true              # DOCX/DOC text extraction (/v1/files/extract)
+  zip: true               # ZIP/TAR archive extraction (/v1/files/extract)
+
+# ─── Code Generation (Agent Sessions) ─────────────────────────────────────────
+# Controls model selection for code generation in OpenClaw agent sessions.
+# When the agent calls code tools (exec, write, etc.), the gateway escalates
+# to a better model for higher-quality code output.
+code_generation:
+  # Minimum tier for code tasks: "cheap", "medium", "premium", "custom"
+  #   cheap   = Gemini 2.0 Flash (fast, basic quality)
+  #   medium  = Gemini 3 Flash (good balance, recommended)
+  #   premium = Gemini 2.5 Pro (best quality, expensive)
+  #   custom  = Use custom_model below
+  min_tier: "medium"
+  # Custom OpenRouter model (only used when min_tier="custom")
+  # Example: "anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"
+  custom_model: ""
+  # Agent tool names that indicate code generation
+  code_tool_names: ["exec", "write", "create_file", "edit_file", "patch_file", "sub_agent"]
