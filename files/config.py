@@ -91,6 +91,10 @@ def get_api_key(provider: str) -> str:
     if provider in ("ollama", "llamacpp"):
         return ""
     
+    # Anthropic OAuth uses a different token format
+    if provider == "anthropic-oauth":
+        return get_anthropic_oauth_token()
+    
     key_map = {
         "groq": "GROQ_API_KEY",
         "anthropic": "ANTHROPIC_API_KEY",
@@ -106,6 +110,35 @@ def get_api_key(provider: str) -> str:
         raise ValueError(f"Missing API key: {env_var}")
 
     return key
+
+
+def get_anthropic_oauth_token() -> str:
+    """
+    Get Anthropic OAuth token for Claude Code authentication.
+    
+    OAuth tokens start with 'sk-ant-oat' and provide access via Claude Pro/Max subscriptions.
+    Set ANTHROPIC_OAUTH_TOKEN in .env or environment.
+    
+    To get your OAuth token:
+    1. Install Claude Code CLI: npm install -g @anthropic-ai/claude-code
+    2. Run: claude auth login
+    3. Find token in: ~/.claude/credentials.json (look for 'accessToken')
+    """
+    token = os.environ.get("ANTHROPIC_OAUTH_TOKEN", "")
+    if not token:
+        raise ValueError(
+            "Missing ANTHROPIC_OAUTH_TOKEN. "
+            "Get your token from ~/.claude/credentials.json after running 'claude auth login'"
+        )
+    
+    # Validate token format
+    if not token.startswith("sk-ant-oat"):
+        log.warning(
+            f"ANTHROPIC_OAUTH_TOKEN doesn't start with 'sk-ant-oat'. "
+            f"This may not be a valid OAuth token. Got prefix: {token[:15]}..."
+        )
+    
+    return token
 
 
 def get_ollama_base_url() -> str:

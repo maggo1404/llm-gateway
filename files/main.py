@@ -34,7 +34,7 @@ from models import (
     ChatRequest, ChatResponse, ChatChoice, ChatMessage, UsageInfo,
     RouterAction, CacheInvalidationEvent, GatewayStats
 )
-from config import load_config, get_api_key, get_gateway_secret, get_ollama_base_url, get_llamacpp_base_url, GatewayConfig
+from config import load_config, get_api_key, get_gateway_secret, get_ollama_base_url, get_llamacpp_base_url, get_anthropic_oauth_token, GatewayConfig
 from security import (
     check_hard_policy, validate_api_key, generate_request_id,
     ip_limiter, SECURITY_HEADERS, get_cors_origins,
@@ -205,6 +205,11 @@ def _init_providers():
                 base_url = get_llamacpp_base_url()
                 providers[role] = create_provider(provider_name, base_url=base_url)
                 log.info(f"  [{role}] {provider_name} @ {base_url} ✓")
+            elif provider_name == "anthropic-oauth":
+                # Anthropic OAuth uses Claude Code token (Claude Pro/Max subscription)
+                oauth_token = get_anthropic_oauth_token()
+                providers[role] = create_provider(provider_name, api_key=oauth_token)
+                log.info(f"  [{role}] {provider_name} (OAuth token) ✓")
             else:
                 api_key = get_api_key(provider_name)
                 providers[role] = create_provider(provider_name, api_key)

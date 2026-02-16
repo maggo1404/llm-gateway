@@ -123,6 +123,42 @@ llamacpp:
   base_url: "http://localhost:8080"       # Default llama.cpp address
   # base_url: "http://192.168.11.89:8080"  # Remote llama.cpp server
 
+# ─── Anthropic OAuth (Claude Code Token) ─────────────────────────────────────
+# Use your Claude Pro/Max subscription via Claude Code OAuth tokens.
+# No per-token billing - included in your subscription!
+#
+# To get your OAuth token:
+#   1. Install Claude Code: npm install -g @anthropic-ai/claude-code
+#   2. Authenticate: claude auth login
+#   3. Find token in: ~/.claude/credentials.json (look for 'accessToken')
+#   4. Set ANTHROPIC_OAUTH_TOKEN in .env
+#
+# OAuth token example (use "anthropic-oauth" as provider):
+# providers:
+#   router_provider: "llamacpp"           # Local router for cost savings
+#   router_model: "local"
+#   cheap_provider: "llamacpp"            # Local for simple queries
+#   cheap_model: "local"
+#   medium_provider: "anthropic-oauth"    # Claude via subscription
+#   medium_model: "claude-3-5-haiku-20241022"
+#   premium_provider: "anthropic-oauth"   # Claude Opus/Sonnet via subscription
+#   premium_model: "claude-sonnet-4-20250514"
+#   embedding_provider: "ollama"          # Local embeddings
+#   embedding_model: "nomic-embed-text"
+#
+# Full OAuth example (all Claude, no API billing):
+# providers:
+#   router_provider: "anthropic-oauth"
+#   router_model: "claude-3-5-haiku-20241022"
+#   cheap_provider: "anthropic-oauth"
+#   cheap_model: "claude-3-5-haiku-20241022"
+#   medium_provider: "anthropic-oauth"
+#   medium_model: "claude-sonnet-4-20250514"
+#   premium_provider: "anthropic-oauth"
+#   premium_model: "claude-opus-4-20250514"  # Opus for complex tasks
+#   embedding_provider: "ollama"
+#   embedding_model: "nomic-embed-text"
+
 cache:
   exact_cache_enabled: true
   semantic_cache_enabled: false  # Enable after adding embedding provider

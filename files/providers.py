@@ -1033,6 +1033,232 @@ class LlamaCppProvider(LLMProvider):
             return {}
 
 
+# ─── Anthropic OAuth Provider (Claude Code Tokens) ──────────────────────────
+
+class AnthropicOAuthProvider(LLMProvider):
+    """
+    Anthropic provider using OAuth tokens from Claude Code CLI.
+    
+    OAuth tokens (starting with 'sk-ant-oat') provide access via Claude Pro/Max
+    subscriptions without API billing. Uses Bearer authentication and requires
+    Claude Code identity headers for compliance.
+    
+    To get your OAuth token:
+    1. Install Claude Code CLI: npm install -g @anthropic-ai/claude-code
+    2. Run: claude auth login
+    3. Find token in: ~/.claude/credentials.json (look for 'accessToken')
+    
+    Features:
+    - No per-token billing (included in Claude Pro/Max subscription)
+    - Access to Claude Opus, Sonnet, Haiku
+    - Prompt caching support
+    - Extended thinking support
+    """
+
+    CLAUDE_CODE_VERSION = "2.1.2"
+    
+    # Pricing (for cost tracking, even though OAuth doesn't bill per token)
+    PRICING = {
+        "claude-opus-4-20250514": {"input": 15.0, "output": 75.0, "cache_read": 1.50, "cache_write": 18.75},
+        "claude-sonnet-4-20250514": {"input": 3.0, "output": 15.0, "cache_read": 0.30, "cache_write": 3.75},
+        "claude-3-5-haiku-20241022": {"input": 0.25, "output": 1.25, "cache_read": 0.025, "cache_write": 0.3125},
+        "claude-3-5-sonnet-20241022": {"input": 3.0, "output": 15.0, "cache_read": 0.30, "cache_write": 3.75},
+    }
+
+    def __init__(self, oauth_token: str):
+        if not oauth_token:
+            raise ValueError("OAuth token is required for AnthropicOAuthProvider")
+        self.oauth_token = oauth_token
+        self.base_url = "https://api.anthropic.com/v1/messages"
+        
+        # Validate token format
+        if not oauth_token.startswith("sk-ant-oat"):
+            log.warning(f"OAuth token doesn't start with 'sk-ant-oat'. "
+                       f"This may not be a valid Claude Code token.")
+
+    async def chat(self, messages: list[ChatMessage], model: str,
+                   max_tokens: int = 4096, temperature: float = 0.7,
+                   system_prompt: str = "", use_cache: bool = True,
+                   tools: list[dict] = None,
+                   tool_choice=None,
+                   **kwargs) -> dict:
+        """Chat with Anthropic using OAuth token authentication."""
+        start = time.time()
+
+        # Build system prompt with Claude Code identity (required for OAuth)
+        system_blocks = [
+            {
+                "type": "text",
+                "text": "You are Claude Code, Anthropic's official CLI for Claude.",
+            }
+        ]
+        if system_prompt:
+            block = {"type": "text", "text": system_prompt}
+            if use_cache:
+                block["cache_control"] = {"type": "ephemeral"}
+            system_blocks.append(block)
+
+        # Convert messages to Anthropic format
+        anthropic_messages = []
+        for msg in messages:
+            if msg.role == "system":
+                # Merge into system block
+                system_blocks.append({"type": "text", "text": msg.text_content})
+            else:
+                # Support multimodal: convert OpenAI format → Anthropic format
+                if msg.has_media and isinstance(msg.content, list):
+                    anthropic_content = []
+                    for part in msg.content:
+                        if isinstance(part, dict):
+                            if part.get("type") == "text":
+                                anthropic_content.append({"type": "text", "text": part.get("text", "")})
+                            elif part.get("type") == "image_url":
+                                url = part.get("image_url", {}).get("url", "")
+                                if url.startswith("data:"):
+                                    header, b64data = url.split(",", 1) if "," in url else (url, "")
+                                    media_type = header.split(":")[1].split(";")[0] if ":" in header else "image/png"
+                                    anthropic_content.append({
+                                        "type": "image",
+                                        "source": {"type": "base64", "media_type": media_type, "data": b64data}
+                                    })
+                                else:
+                                    anthropic_content.append({
+                                        "type": "image",
+                                        "source": {"type": "url", "url": url}
+                                    })
+                    anthropic_messages.append({"role": msg.role, "content": anthropic_content})
+                else:
+                    content = msg.text_content
+                    oai_msg = {"role": msg.role, "content": content}
+                    # Preserve tool-calling fields
+                    if msg.tool_calls:
+                        oai_msg["tool_calls"] = msg.tool_calls
+                    if msg.tool_call_id:
+                        oai_msg["tool_call_id"] = msg.tool_call_id
+                    anthropic_messages.append(oai_msg)
+
+        request_body = {
+            "model": model,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "messages": anthropic_messages,
+            "system": system_blocks,
+        }
+
+        # Add tools if provided
+        if tools:
+            anthropic_tools = []
+            for tool in tools:
+                anthropic_tools.append({
+                    "name": tool.get("function", {}).get("name", tool.get("name", "")),
+                    "description": tool.get("function", {}).get("description", tool.get("description", "")),
+                    "input_schema": tool.get("function", {}).get("parameters", tool.get("parameters", {})),
+                })
+            request_body["tools"] = anthropic_tools
+            if tool_choice:
+                if isinstance(tool_choice, str):
+                    request_body["tool_choice"] = {"type": tool_choice}
+                else:
+                    request_body["tool_choice"] = tool_choice
+
+        # OAuth-specific headers (mimics Claude Code CLI)
+        headers = {
+            "Authorization": f"Bearer {self.oauth_token}",
+            "anthropic-version": "2023-06-01",
+            "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,fine-grained-tool-streaming-2025-05-14",
+            "Content-Type": "application/json",
+            "accept": "application/json",
+            "anthropic-dangerous-direct-browser-access": "true",
+            "user-agent": f"claude-cli/{self.CLAUDE_CODE_VERSION} (external, cli)",
+            "x-app": "cli",
+        }
+
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                self.base_url,
+                headers=headers,
+                json=request_body,
+                timeout=180.0,  # Longer timeout for complex reasoning
+            )
+            _check_response(response, "anthropic-oauth", model)
+            data = response.json()
+
+        latency = (time.time() - start) * 1000
+
+        # Extract usage and cost
+        usage = data.get("usage", {})
+        input_tokens = usage.get("input_tokens", 0)
+        output_tokens = usage.get("output_tokens", 0)
+        cache_read = usage.get("cache_read_input_tokens", 0)
+        cache_write = usage.get("cache_creation_input_tokens", 0)
+
+        # Calculate equivalent cost (for tracking, OAuth doesn't bill per token)
+        cost = self._calculate_cost(model, input_tokens, output_tokens, cache_read, cache_write)
+
+        # Log cache stats
+        if cache_read > 0 or cache_write > 0:
+            log.info(f"OAuth prompt cache: read={cache_read}, write={cache_write}")
+
+        metrics.histogram("provider_latency_ms", latency, tags={"provider": "anthropic-oauth", "model": model})
+
+        content = ""
+        tool_calls = None
+        if data.get("content"):
+            for block in data["content"]:
+                if block.get("type") == "text":
+                    content += block.get("text", "")
+                elif block.get("type") == "tool_use":
+                    if tool_calls is None:
+                        tool_calls = []
+                    tool_calls.append({
+                        "id": block.get("id"),
+                        "type": "function",
+                        "function": {
+                            "name": block.get("name"),
+                            "arguments": json.dumps(block.get("input", {})),
+                        }
+                    })
+
+        result = {
+            "content": content,
+            "model": model,
+            "usage": {
+                "prompt_tokens": input_tokens,
+                "completion_tokens": output_tokens,
+                "total_tokens": input_tokens + output_tokens,
+                "cache_read_tokens": cache_read,
+                "cache_write_tokens": cache_write,
+            },
+            "cost_usd": cost,
+            "latency_ms": latency,
+            "finish_reason": data.get("stop_reason", "stop"),
+            "oauth_mode": True,  # Flag to indicate OAuth authentication
+        }
+
+        if tool_calls:
+            result["tool_calls"] = tool_calls
+
+        return result
+
+    def _calculate_cost(self, model: str, input_tokens: int, output_tokens: int,
+                        cache_read: int, cache_write: int) -> float:
+        """Calculate equivalent cost (for tracking purposes)."""
+        prices = self.PRICING.get(model, {"input": 3.0, "output": 15.0, "cache_read": 0.30, "cache_write": 3.75})
+        regular_input = max(0, input_tokens - cache_read - cache_write)
+        cost = (
+            regular_input * prices["input"] / 1_000_000 +
+            cache_read * prices["cache_read"] / 1_000_000 +
+            cache_write * prices["cache_write"] / 1_000_000 +
+            output_tokens * prices["output"] / 1_000_000
+        )
+        return cost
+
+    async def get_embedding(self, text: str) -> Optional[list[float]]:
+        """Embeddings not available via OAuth."""
+        log.warning("Embeddings not available via Anthropic OAuth. Use a different provider.")
+        return None
+
+
 # ─── Mock Provider (for testing) ─────────────────────────────────────────────
 
 class MockProvider(LLMProvider):
@@ -1080,8 +1306,15 @@ def create_provider(provider_name: str, api_key: str = "",
     Create an LLM provider instance.
     
     Args:
-        provider_name: Provider identifier (anthropic, groq, openai, openrouter, ollama, llamacpp)
-        api_key: API key for cloud providers (not needed for ollama/llamacpp)
+        provider_name: Provider identifier:
+            - anthropic: Anthropic API with API key
+            - anthropic-oauth: Anthropic via Claude Code OAuth token (Claude Pro/Max subscription)
+            - groq: Groq API
+            - openai: OpenAI API
+            - openrouter: OpenRouter (multi-provider gateway)
+            - ollama: Local Ollama server
+            - llamacpp: Local llama.cpp server
+        api_key: API key/OAuth token for cloud providers (not needed for ollama/llamacpp)
         base_url: Base URL override (useful for local providers on non-default host)
         mock: If True, return MockProvider for testing
     """
@@ -1090,6 +1323,7 @@ def create_provider(provider_name: str, api_key: str = "",
 
     providers = {
         "anthropic": lambda: AnthropicProvider(api_key),
+        "anthropic-oauth": lambda: AnthropicOAuthProvider(api_key),
         "groq": lambda: GroqProvider(api_key),
         "openai": lambda: OpenAIProvider(api_key),
         "openrouter": lambda: OpenRouterProvider(api_key),
